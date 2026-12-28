@@ -820,10 +820,9 @@ fn parse_custom_templates(raw: &str, workspace: Option<&Path>) -> Vec<CustomTemp
                 });
             }
             [name, second] => {
-                let looks_like_format = (second.contains("YYYY")
-                    || second.contains("MM")
-                    || second.contains("DD"))
-                    && workspace.is_none_or(|ws| !ws.join(second).is_file());
+                let looks_like_format =
+                    (second.contains("YYYY") || second.contains("MM") || second.contains("DD"))
+                        && workspace.is_none_or(|ws| !ws.join(second).is_file());
                 if looks_like_format {
                     specs.push(CustomTemplateSpec {
                         name: (*name).to_string(),
@@ -955,7 +954,10 @@ fn normalize_folder_setting(raw: &str) -> String {
 
 pub fn validate_relative_path(path: &Path) -> Result<(), String> {
     if path.is_absolute() {
-        return Err(format!("Path must stay inside workspace: {}", path.display()));
+        return Err(format!(
+            "Path must stay inside workspace: {}",
+            path.display()
+        ));
     }
     let mut has_normal = false;
     for comp in path.components() {
@@ -1096,7 +1098,10 @@ Python脚本 | scripts | YYYY-MM-DD.py | templates/main.py"
         };
         let cfg = EffectiveConfig::resolve(&settings, None, true);
         let date = NaiveDate::from_ymd_opt(2026, 12, 28).unwrap();
-        assert!(cfg.target_relative_path(cfg.primary_template(), date, true).is_err());
+        assert!(
+            cfg.target_relative_path(cfg.primary_template(), date, true)
+                .is_err()
+        );
     }
 
     #[test]
@@ -1129,7 +1134,13 @@ Python脚本 | scripts | YYYY-MM-DD.py | templates/main.py"
     #[test]
     fn distinguishes_real_extensions_from_dotted_dates() {
         assert_eq!(extract_explicit_extension("2026.12.28"), None);
-        assert_eq!(extract_explicit_extension("2026.12.28.sql"), Some("sql".to_string()));
-        assert_eq!(extract_explicit_extension("YYYY/MM/DD.txt"), Some("txt".to_string()));
+        assert_eq!(
+            extract_explicit_extension("2026.12.28.sql"),
+            Some("sql".to_string())
+        );
+        assert_eq!(
+            extract_explicit_extension("YYYY/MM/DD.txt"),
+            Some("txt".to_string())
+        );
     }
 }

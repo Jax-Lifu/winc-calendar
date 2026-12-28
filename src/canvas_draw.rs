@@ -129,10 +129,7 @@ mod mac {
             buffer_size: isize,
             encoding: u32,
         ) -> u8;
-        fn CFPreferencesCopyAppValue(
-            key: CFStringRef,
-            application_id: CFStringRef,
-        ) -> CFTypeRef;
+        fn CFPreferencesCopyAppValue(key: CFStringRef, application_id: CFStringRef) -> CFTypeRef;
         fn CFDictionaryCreate(
             allocator: CFAllocatorRef,
             keys: *const *const c_void,
@@ -176,14 +173,7 @@ mod mac {
         fn CGContextBeginPath(c: CGContextRef);
         fn CGContextMoveToPoint(c: CGContextRef, x: f64, y: f64);
         fn CGContextAddLineToPoint(c: CGContextRef, x: f64, y: f64);
-        fn CGContextAddArcToPoint(
-            c: CGContextRef,
-            x1: f64,
-            y1: f64,
-            x2: f64,
-            y2: f64,
-            radius: f64,
-        );
+        fn CGContextAddArcToPoint(c: CGContextRef, x1: f64, y1: f64, x2: f64, y2: f64, radius: f64);
         fn CGContextClosePath(c: CGContextRef);
         fn CGContextFillPath(c: CGContextRef);
         fn CGContextStrokePath(c: CGContextRef);
@@ -195,11 +185,7 @@ mod mac {
     unsafe extern "C" {
         static kCTFontAttributeName: CFStringRef;
         static kCTForegroundColorAttributeName: CFStringRef;
-        fn CTFontCreateWithName(
-            name: CFStringRef,
-            size: f64,
-            matrix: *const c_void,
-        ) -> CTFontRef;
+        fn CTFontCreateWithName(name: CFStringRef, size: f64, matrix: *const c_void) -> CTFontRef;
         fn CTLineCreateWithAttributedString(attr_string: CFAttributedStringRef) -> CTLineRef;
         fn CTLineGetTypographicBounds(
             line: CTLineRef,
@@ -335,11 +321,7 @@ mod mac {
     fn make_font(name: &str, size: f64) -> Option<CfGuard> {
         let cf_name = cf_string(name)?;
         let f = unsafe { CTFontCreateWithName(cf_name.0, size, ptr::null()) };
-        if f.is_null() {
-            None
-        } else {
-            Some(CfGuard(f))
-        }
+        if f.is_null() { None } else { Some(CfGuard(f)) }
     }
 
     pub fn render_rgba(
@@ -401,10 +383,10 @@ mod mac {
             CGContextSetShouldSmoothFonts(ctx, false);
         }
 
-        let font_header = make_font("PingFangSC-Regular", 11.0)
-            .or_else(|| make_font("HelveticaNeue", 11.0));
-        let font_day = make_font("PingFangSC-Regular", 12.0)
-            .or_else(|| make_font("HelveticaNeue", 12.0));
+        let font_header =
+            make_font("PingFangSC-Regular", 11.0).or_else(|| make_font("HelveticaNeue", 11.0));
+        let font_day =
+            make_font("PingFangSC-Regular", 12.0).or_else(|| make_font("HelveticaNeue", 12.0));
         let font_day_bold = make_font("PingFangSC-Semibold", 12.0)
             .or_else(|| make_font("HelveticaNeue-Medium", 12.0));
         let font_badge = make_font("PingFangSC-Semibold", 8.5)
@@ -549,13 +531,7 @@ mod mac {
                         let r = 2.4;
                         let dot_cy_cg = flip_y(y + layout.cell_h - 6.5);
                         unsafe {
-                            CGContextSetRGBFillColor(
-                                ctx,
-                                green_r,
-                                green_g,
-                                green_b,
-                                badge_alpha,
-                            );
+                            CGContextSetRGBFillColor(ctx, green_r, green_g, green_b, badge_alpha);
                             CGContextFillEllipseInRect(
                                 ctx,
                                 CGRect {

@@ -312,8 +312,14 @@ mod tests {
     #[test]
     fn format_path_date_preserves_words_and_supports_single_letter_tokens() {
         let d = NaiveDate::from_ymd_opt(2026, 12, 4).unwrap();
-        assert_eq!(format_path_date("YYYY/MM/DD-Meeting", d, true), "2026/12/04-Meeting");
-        assert_eq!(format_path_date("YYYY/MM/DD-Draft-summary", d, true), "2026/12/04-Draft-summary");
+        assert_eq!(
+            format_path_date("YYYY/MM/DD-Meeting", d, true),
+            "2026/12/04-Meeting"
+        );
+        assert_eq!(
+            format_path_date("YYYY/MM/DD-Draft-summary", d, true),
+            "2026/12/04-Draft-summary"
+        );
         assert_eq!(format_path_date("YYYY-M-D", d, true), "2026-12-4");
     }
 

@@ -11,7 +11,9 @@ use std::path::{Path, PathBuf};
 use chrono::{Datelike, Duration, Local, NaiveDate};
 use serde_json::{Value, json};
 
-use crate::calendar::{CalendarRenderContext, PendingCreate, grid_dates, render_nodes, shift_month};
+use crate::calendar::{
+    CalendarRenderContext, PendingCreate, grid_dates, render_nodes, shift_month,
+};
 use crate::canvas_draw::{CanvasDrawParams, encode_base64, hit_test_date, render_canvas_rgba};
 use crate::config::{BadgeStyle, EffectiveConfig, PluginSettings, TemplateEntry, TemplateSource};
 use crate::template::{TemplateVars, default_template, render_template};
@@ -61,8 +63,8 @@ impl<W: Write> HostOut<W> {
     }
 
     fn write_json(&mut self, value: &Value) -> io::Result<()> {
-        let body = serde_json::to_vec(value)
-            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+        let body =
+            serde_json::to_vec(value).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
         write!(self.writer, "Content-Length: {}\r\n\r\n", body.len())?;
         self.writer.write_all(&body)?;
         self.writer.flush()
@@ -88,6 +90,8 @@ struct AppState {
     pending_create: Option<PendingCreate>,
     day_files: HashMap<NaiveDate, Vec<PathBuf>>,
     watched_patterns: Vec<String>,
+    #[cfg(test)]
+    grid_scans: usize,
 }
 
 impl AppState {
@@ -113,6 +117,8 @@ impl AppState {
             pending_create: None,
             day_files: HashMap::new(),
             watched_patterns: Vec::new(),
+            #[cfg(test)]
+            grid_scans: 0,
         }
     }
 
@@ -121,7 +127,8 @@ impl AppState {
     }
 
     fn clamp_view_month(&mut self, today: NaiveDate) {
-        if !self.config.allow_future_dates && (self.year, self.month) > (today.year(), today.month())
+        if !self.config.allow_future_dates
+            && (self.year, self.month) > (today.year(), today.month())
         {
             self.year = today.year();
             self.month = today.month();
@@ -134,24 +141,9 @@ impl AppState {
         today: NaiveDate,
         sync_badge: bool,
     ) -> io::Result<()> {
-        let prev_name = self
-            .config
-            .templates
-            .get(self.selected_template_idx)
-            .map(|t| t.name.clone());
-        self.config = EffectiveConfig::resolve(&self.settings, self.workspace.as_deref(), self.zh);
+        self.resolve_config();
         if sync_badge {
             self.badge_style = self.config.badge_style;
-        }
-        if let Some(name) = prev_name {
-            self.selected_template_idx = self
-                .config
-                .templates
-                .iter()
-                .position(|t| t.name == name)
-                .unwrap_or(0);
-        } else {
-            self.selected_template_idx = 0;
         }
         self.clamp_view_month(today);
         self.refresh_grid_files();
@@ -159,8 +151,37 @@ impl AppState {
         self.update_file_watch(out)
     }
 
+    fn resolve_config(&mut self) {
+        let next = EffectiveConfig::resolve(&self.settings, self.workspace.as_deref(), self.zh);
+        let selected = self.config.template_at(self.selected_template_idx);
+        let index = next.templates.iter().position(|entry| entry == selected);
+
+        // A right-click target may already include a numeric suffix. Validate the
+        // inputs that produced it without allocating a different name on reload.
+        if let Some(pending) = &self.pending_create
+            && (index.is_none()
+                || !next.confirm_before_create
+                || next.daily_folder != self.config.daily_folder
+                || next.date_format != self.config.date_format
+                || next.templates_folder != self.config.templates_folder
+                || next.template_date_format != self.config.template_date_format
+                || next.template_time_format != self.config.template_time_format
+                || self.workspace.as_deref().is_none_or(|ws| {
+                    load_template(ws, &next, selected, self.zh) != pending.template
+                }))
+        {
+            self.pending_create = None;
+        }
+        self.selected_template_idx = index.unwrap_or(0);
+        self.config = next;
+    }
+
     fn refresh_grid_files(&mut self) {
         let dates = grid_dates(self.year, self.month, self.config.week_starts_on);
+        #[cfg(test)]
+        {
+            self.grid_scans += 1;
+        }
         self.day_files = self.config.files_for_grid(
             &dates,
             self.workspace.as_deref(),
@@ -201,6 +222,17 @@ impl AppState {
             return Ok(());
         }
         self.refresh_grid_files();
+        self.render_current_grid(out, today)
+    }
+
+    fn render_current_grid<W: Write>(
+        &self,
+        out: &mut HostOut<W>,
+        today: NaiveDate,
+    ) -> io::Result<()> {
+        if self.open_pages.is_empty() {
+            return Ok(());
+        }
         let ctx = CalendarRenderContext {
             year: self.year,
             month: self.month,
@@ -254,19 +286,22 @@ impl AppState {
                 if let Some(settings) = params.get("settings") {
                     self.settings = PluginSettings::from_json(settings);
                 }
+                self.pending_create = None;
+                self.active_editor_path = None;
+                self.watched_patterns.clear();
                 self.workspace = None;
                 self.remote_workspace = false;
                 if let Some(ws) = params.get("workspace").and_then(Value::as_object) {
-                    if let Some(path) = ws.get("path").and_then(Value::as_str) {
-                        self.workspace = Some(PathBuf::from(path));
-                    } else if ws.get("remote").is_some_and(|r| !r.is_null()) {
+                    if ws.get("remote").is_some_and(|r| !r.is_null()) {
                         self.remote_workspace = true;
+                    } else if let Some(path) = ws.get("path").and_then(Value::as_str) {
+                        self.workspace = Some(PathBuf::from(path));
                     }
                 }
                 self.year = today.year();
                 self.month = today.month();
                 self.reload_config(out, today, true)?;
-                self.render_all(out, today)?;
+                self.render_current_grid(out, today)?;
             }
             "winc/settingsChanged" => {
                 if let Some(settings) = params.get("settings") {
@@ -274,13 +309,13 @@ impl AppState {
                 }
                 self.pending_create = None;
                 self.reload_config(out, today, true)?;
-                self.render_all(out, today)?;
+                self.render_current_grid(out, today)?;
             }
             "winc/pageOpened" => {
                 if let Some(page) = params.get("page").and_then(Value::as_str) {
                     self.open_pages.insert(page.to_string());
                     self.reload_config(out, today, false)?;
-                    self.render_all(out, today)?;
+                    self.render_current_grid(out, today)?;
                 }
             }
             "winc/pageClosed" => {
@@ -294,12 +329,15 @@ impl AppState {
                     .and_then(Value::as_str)
                     .filter(|_| params.get("remote").is_none_or(Value::is_null))
                     .map(PathBuf::from);
+                if !self.open_pages.is_empty() {
+                    self.refresh_grid_files();
+                }
                 self.sync_active_date();
-                self.render_all(out, today)?;
+                self.render_current_grid(out, today)?;
             }
             "winc/filesChanged" | "winc/documentSaved" => {
                 self.reload_config(out, today, false)?;
-                self.render_all(out, today)?;
+                self.render_current_grid(out, today)?;
             }
             "winc/change" => {
                 if params.get("id").and_then(Value::as_str) == Some("template:select")
@@ -356,9 +394,10 @@ impl AppState {
                 let kind = ev.get("type").and_then(Value::as_str).unwrap_or("");
                 match kind {
                     "move" => {
-                        if let (Some(x), Some(y)) =
-                            (ev.get("x").and_then(Value::as_f64), ev.get("y").and_then(Value::as_f64))
-                        {
+                        if let (Some(x), Some(y)) = (
+                            ev.get("x").and_then(Value::as_f64),
+                            ev.get("y").and_then(Value::as_f64),
+                        ) {
                             let hit = hit_test_date(
                                 logical_w,
                                 logical_h,
@@ -377,18 +416,18 @@ impl AppState {
                     }
                     "down" => {
                         let button = ev.get("button").and_then(Value::as_str).unwrap_or("");
-                        if let (Some(x), Some(y)) =
-                            (ev.get("x").and_then(Value::as_f64), ev.get("y").and_then(Value::as_f64))
-                            && let Some(date) = hit_test_date(
-                                logical_w,
-                                logical_h,
-                                x,
-                                y,
-                                self.year,
-                                self.month,
-                                self.config.week_starts_on,
-                            )
-                        {
+                        if let (Some(x), Some(y)) = (
+                            ev.get("x").and_then(Value::as_f64),
+                            ev.get("y").and_then(Value::as_f64),
+                        ) && let Some(date) = hit_test_date(
+                            logical_w,
+                            logical_h,
+                            x,
+                            y,
+                            self.year,
+                            self.month,
+                            self.config.week_starts_on,
+                        ) {
                             if !self.date_selectable(date, today) {
                                 continue;
                             }
@@ -507,7 +546,7 @@ impl AppState {
                 self.hovered_date = None;
                 self.refresh_grid_files();
                 self.sync_active_date();
-                self.render_all(out, today)?;
+                self.render_current_grid(out, today)?;
             }
             "nav:next" => {
                 if !self.config.allow_future_dates
@@ -523,7 +562,7 @@ impl AppState {
                 self.hovered_date = None;
                 self.refresh_grid_files();
                 self.sync_active_date();
-                self.render_all(out, today)?;
+                self.render_current_grid(out, today)?;
             }
             "nav:badge" => {
                 self.badge_style = match self.badge_style {
@@ -535,7 +574,7 @@ impl AppState {
             "nav:refresh" => {
                 self.pending_create = None;
                 self.reload_config(out, today, false)?;
-                self.render_all(out, today)?;
+                self.render_current_grid(out, today)?;
             }
             "nav:today" => {
                 self.year = today.year();
@@ -549,10 +588,21 @@ impl AppState {
                 self.render_all(out, today)?;
             }
             "confirm:create" => {
-                if let Some(pending) = self.pending_create.clone()
-                    && self.date_selectable(pending.date, today)
-                {
-                    self.create_and_open(pending.date, &pending.target_path, out)?;
+                if self.pending_create.is_some() {
+                    // A settings file may have changed before the watch event arrives.
+                    self.resolve_config();
+                    self.clamp_view_month(today);
+                    self.update_file_watch(out)?;
+                    if let Some(pending) = self.pending_create.take()
+                        && self.date_selectable(pending.date, today)
+                    {
+                        self.create_and_open(
+                            pending.date,
+                            &pending.target_path,
+                            pending.template,
+                            out,
+                        )?;
+                    }
                     self.render_all(out, today)?;
                 }
             }
@@ -602,8 +652,8 @@ impl AppState {
         let Some(ws) = self.workspace.clone() else {
             return Ok(());
         };
-        let active_tpl = self.config.template_at(self.selected_template_idx).clone();
-        let target = match self.config.target_path(&ws, &active_tpl, date, self.zh) {
+        let active_tpl = self.config.template_at(self.selected_template_idx);
+        let target = match self.config.target_path(&ws, active_tpl, date, self.zh) {
             Ok(p) => p,
             Err(err) => {
                 let message = if self.zh {
@@ -636,15 +686,12 @@ impl AppState {
         }
 
         // 2. Missing -> create (or ask confirmation if enabled).
-        if self.config.confirm_before_create {
-            self.pending_create = Some(PendingCreate {
-                date,
-                target_path: target,
-            });
-            return Ok(());
-        }
-
-        self.create_and_open(date, &target, out)
+        self.begin_create(
+            date,
+            target,
+            load_template(&ws, &self.config, active_tpl, self.zh),
+            out,
+        )
     }
 
     /// Right-click on a selectable date:
@@ -662,8 +709,11 @@ impl AppState {
         let Some(ws) = self.workspace.clone() else {
             return Ok(());
         };
-        let active_tpl = self.config.template_at(self.selected_template_idx).clone();
-        let target = match self.config.allocate_new_target_path(&ws, &active_tpl, date, self.zh) {
+        let active_tpl = self.config.template_at(self.selected_template_idx);
+        let target = match self
+            .config
+            .allocate_new_target_path(&ws, active_tpl, date, self.zh)
+        {
             Ok(p) => p,
             Err(err) => {
                 let message = if self.zh {
@@ -678,29 +728,39 @@ impl AppState {
 
         self.selected_date = Some(date);
 
+        self.begin_create(
+            date,
+            target,
+            load_template(&ws, &self.config, active_tpl, self.zh),
+            out,
+        )
+    }
+
+    fn begin_create<W: Write>(
+        &mut self,
+        date: NaiveDate,
+        target: PathBuf,
+        template: (String, Option<String>),
+        out: &mut HostOut<W>,
+    ) -> io::Result<()> {
         if self.config.confirm_before_create {
             self.pending_create = Some(PendingCreate {
                 date,
                 target_path: target,
+                template,
             });
             return Ok(());
         }
-
-        self.create_and_open(date, &target, out)
+        self.create_and_open(date, &target, template, out)
     }
 
     fn create_and_open<W: Write>(
         &mut self,
         date: NaiveDate,
         target: &Path,
+        (template_text, warning): (String, Option<String>),
         out: &mut HostOut<W>,
     ) -> io::Result<()> {
-        let Some(ws) = self.workspace.clone() else {
-            return Ok(());
-        };
-        let active_tpl = self.config.template_at(self.selected_template_idx).clone();
-
-        let (template_text, warning) = load_template(&ws, &self.config, &active_tpl, self.zh);
         if let Some(warn_msg) = warning {
             out.send_notification("winc/notify", json!({ "message": warn_msg }))?;
         }
@@ -735,9 +795,8 @@ impl AppState {
             },
         );
 
-        match create_note_if_missing(target, &content) {
-            Ok(_) => {
-                self.pending_create = None;
+        match create_note(target, &content) {
+            Ok(()) => {
                 self.active_date = Some(date);
                 self.active_editor_path = Some(target.to_path_buf());
                 open_file_in_winc(out, target)?;
@@ -788,19 +847,16 @@ fn load_template(
     }
 }
 
-fn create_note_if_missing(target: &Path, content: &str) -> io::Result<bool> {
+fn create_note(target: &Path, content: &str) -> io::Result<()> {
     if let Some(parent) = target.parent() {
         fs::create_dir_all(parent)?;
     }
-    match OpenOptions::new().write(true).create_new(true).open(target) {
-        Ok(mut file) => {
-            file.write_all(content.as_bytes())?;
-            file.flush()?;
-            Ok(true)
-        }
-        Err(err) if err.kind() == io::ErrorKind::AlreadyExists => Ok(false),
-        Err(err) => Err(err),
-    }
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(target)?;
+    file.write_all(content.as_bytes())?;
+    file.flush()
 }
 
 fn open_file_in_winc<W: Write>(out: &mut HostOut<W>, path: &Path) -> io::Result<()> {
@@ -881,8 +937,8 @@ fn read_message<R: BufRead>(reader: &mut R) -> io::Result<Option<Value>> {
     };
     let mut buf = vec![0u8; len];
     reader.read_exact(&mut buf)?;
-    let msg: Value = serde_json::from_slice(&buf)
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    let msg: Value =
+        serde_json::from_slice(&buf).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
     Ok(Some(msg))
 }
 
@@ -1226,5 +1282,180 @@ mod tests {
         assert!(target.is_file());
         assert_eq!(state.pending_create, None);
         fs::remove_dir_all(&vault).unwrap();
+    }
+    fn local_state(vault: &Path) -> (AppState, NaiveDate, HostOut<Vec<u8>>) {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 28).unwrap();
+        let mut state = AppState::new(today);
+        let mut out = HostOut::new(Vec::new());
+        state.workspace = Some(vault.to_owned());
+        state.open_pages.insert("calendar".into());
+        state.reload_config(&mut out, today, true).unwrap();
+        (state, today, out)
+    }
+
+    #[test]
+    fn concurrent_creator_keeps_file_and_is_not_opened() {
+        let vault = make_temp_vault("race");
+        let (mut state, today, mut out) = local_state(&vault);
+        state
+            .handle_right_click_date(today, &mut out, today)
+            .unwrap();
+        let target = state.pending_create.as_ref().unwrap().target_path.clone();
+        fs::create_dir_all(target.parent().unwrap()).unwrap();
+        fs::write(&target, "other writer").unwrap();
+        state
+            .handle_click("confirm:create", &mut out, today)
+            .unwrap();
+        let messages = parse_framed_messages(out.writer.get_ref());
+        let content = fs::read_to_string(target).unwrap();
+        fs::remove_dir_all(vault).unwrap();
+        assert_eq!(content, "other writer");
+        assert!(!messages.iter().any(|m| m["method"] == "winc/openFile"));
+        assert!(messages.iter().any(|m| m["method"] == "winc/notify"));
+        assert!(state.pending_create.is_none() && state.active_editor_path.is_none());
+    }
+
+    #[test]
+    fn duplicate_names_follow_selected_entry_after_reordering() {
+        let vault = make_temp_vault("duplicate");
+        let file = vault.join(".winc-calendar.json");
+        let a = json!({"name":"note","content":"A"});
+        let b = json!({"name":"note","content":"B"});
+        fs::write(&file, json!([a, b]).to_string()).unwrap();
+        let (mut state, today, mut out) = local_state(&vault);
+        state.selected_template_idx = 2;
+        let selected = state.config.templates[2].clone();
+        fs::write(file, json!([{"name":"extra"},a,b]).to_string()).unwrap();
+        state.reload_config(&mut out, today, false).unwrap();
+        fs::remove_dir_all(vault).unwrap();
+        assert_eq!(
+            state.config.templates[state.selected_template_idx],
+            selected
+        );
+    }
+
+    #[test]
+    fn stale_confirmation_cannot_use_changed_folder_or_template() {
+        for (path, replacement) in [
+            (".obsidian/daily-notes.json", r#"{"folder":"new"}"#),
+            ("90-templates/每日草稿模板.md", "changed"),
+            (".obsidian/templates.json", r#"{"dateFormat":"DD"}"#),
+        ] {
+            let vault = make_temp_vault("stale");
+            let (mut state, today, mut out) = local_state(&vault);
+            state
+                .handle_left_click_date(today, &mut out, today)
+                .unwrap();
+            let target = state.pending_create.as_ref().unwrap().target_path.clone();
+            fs::write(vault.join(path), replacement).unwrap();
+            state
+                .handle_message(&json!({"method":"winc/filesChanged"}), &mut out, today)
+                .unwrap();
+            state
+                .handle_click("confirm:create", &mut out, today)
+                .unwrap();
+            let created = target.exists() || vault.join("new").exists();
+            fs::remove_dir_all(vault).unwrap();
+            assert!(!created && state.active_editor_path.is_none(), "{path}");
+            assert!(state.pending_create.is_none());
+        }
+    }
+
+    #[test]
+    fn confirmation_checks_template_before_watch_event() {
+        let vault = make_temp_vault("late-watch");
+        let (mut state, today, mut out) = local_state(&vault);
+        state
+            .handle_right_click_date(today, &mut out, today)
+            .unwrap();
+        fs::write(vault.join("90-templates/每日草稿模板.md"), "changed").unwrap();
+        state
+            .handle_click("confirm:create", &mut out, today)
+            .unwrap();
+        let created = vault.join("01-daily").exists();
+        fs::remove_dir_all(vault).unwrap();
+        assert!(!created && state.pending_create.is_none());
+        assert!(state.active_editor_path.is_none());
+    }
+
+    #[test]
+    fn unrelated_save_preserves_confirmed_sibling_and_grid_order() {
+        let vault = make_temp_vault("sibling");
+        let folder = vault.join("01-daily/2026/12");
+        fs::create_dir_all(&folder).unwrap();
+        let primary = folder.join("28.md");
+        let sibling = folder.join("28-2.md");
+        let extra = folder.join("28.sql");
+        fs::write(&primary, "existing").unwrap();
+        let (mut state, today, mut out) = local_state(&vault);
+        state
+            .handle_right_click_date(today, &mut out, today)
+            .unwrap();
+        fs::write(&extra, "other").unwrap();
+        state
+            .handle_message(&json!({"method":"winc/documentSaved"}), &mut out, today)
+            .unwrap();
+        assert_eq!(state.day_files[&today], [primary.clone(), extra.clone()]);
+        state
+            .handle_click("confirm:create", &mut out, today)
+            .unwrap();
+        assert_eq!(state.active_editor_path.as_ref(), Some(&sibling));
+        assert!(
+            fs::read_to_string(&sibling)
+                .unwrap()
+                .contains("daily-draft")
+        );
+        assert_eq!(fs::read_to_string(&primary).unwrap(), "existing");
+        assert_eq!(state.day_files[&today], [primary, sibling, extra]);
+        fs::remove_dir_all(vault).unwrap();
+    }
+
+    #[test]
+    fn remote_path_never_enables_local_access() {
+        let vault = make_temp_vault("remote");
+        let today = NaiveDate::from_ymd_opt(2026, 12, 28).unwrap();
+        let mut state = AppState::new(today);
+        let mut out = HostOut::new(Vec::new());
+        state
+            .handle_message(
+                &json!({"method":"winc/initialize","params":{
+                    "workspace":{"remote":{"host":"example"},"path":vault},
+                    "settings":{"confirmBeforeCreate":false}
+                }}),
+                &mut out,
+                today,
+            )
+            .unwrap();
+        state.handle_click("nav:today", &mut out, today).unwrap();
+        let created = vault.join("01-daily").exists();
+        fs::remove_dir_all(vault).unwrap();
+        assert!(!created && state.remote_workspace && state.workspace.is_none());
+        assert!(!state.config.from_obsidian && state.day_files.is_empty());
+        assert!(parse_framed_messages(out.writer.get_ref()).is_empty());
+    }
+
+    #[test]
+    fn reload_and_render_scan_once_per_event() {
+        let vault = make_temp_vault("scan");
+        let (mut state, today, mut out) = local_state(&vault);
+        let mut counts = Vec::new();
+        for method in [
+            "winc/pageOpened",
+            "winc/filesChanged",
+            "winc/documentSaved",
+            "winc/settingsChanged",
+        ] {
+            state.grid_scans = 0;
+            state
+                .handle_message(
+                    &json!({"method":method,"params":{"page":"calendar"}}),
+                    &mut out,
+                    today,
+                )
+                .unwrap();
+            counts.push(state.grid_scans);
+        }
+        fs::remove_dir_all(vault).unwrap();
+        assert_eq!(counts, [1, 1, 1, 1]);
     }
 }

@@ -17,6 +17,7 @@ const CELL_HEIGHT: i32 = 35;
 pub struct PendingCreate {
     pub date: NaiveDate,
     pub target_path: PathBuf,
+    pub template: (String, Option<String>),
 }
 
 #[derive(Debug, Clone)]
@@ -102,8 +103,8 @@ pub fn render_nodes(ctx: &CalendarRenderContext<'_>) -> Vec<Value> {
         "text": month_title
     }));
 
-    let next_disabled =
-        !ctx.config.allow_future_dates && (ctx.year, ctx.month) >= (ctx.today.year(), ctx.today.month());
+    let next_disabled = !ctx.config.allow_future_dates
+        && (ctx.year, ctx.month) >= (ctx.today.year(), ctx.today.month());
 
     let badge_toggle_text = match ctx.badge_style {
         BadgeStyle::Dot => "●",
@@ -265,7 +266,11 @@ pub fn render_nodes(ctx: &CalendarRenderContext<'_>) -> Vec<Value> {
             ]
         }));
     } else if let Some(sel_date) = ctx.selected_date {
-        let files = ctx.day_files.get(&sel_date).map(Vec::as_slice).unwrap_or(&[]);
+        let files = ctx
+            .day_files
+            .get(&sel_date)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
         if files.len() > 1 {
             let mut card_children: Vec<Value> = Vec::new();
             let card_header = if ctx.zh {
@@ -307,12 +312,20 @@ pub fn render_nodes(ctx: &CalendarRenderContext<'_>) -> Vec<Value> {
 
     // Informative footer
     let folder_display = if ctx.config.daily_folder.is_empty() {
-        if ctx.zh { "工作区根目录" } else { "workspace root" }
+        if ctx.zh {
+            "工作区根目录"
+        } else {
+            "workspace root"
+        }
     } else {
         ctx.config.daily_folder.as_str()
     };
     let source_suffix = if ctx.config.from_obsidian {
-        if ctx.zh { "（.obsidian）" } else { " (.obsidian)" }
+        if ctx.zh {
+            "（.obsidian）"
+        } else {
+            " (.obsidian)"
+        }
     } else {
         ""
     };
@@ -421,7 +434,15 @@ fn build_calendar_svg(
         } else if is_today {
             ("#3b82f6", "1.0", "600")
         } else if in_month {
-            ("currentColor", "0.92", if is_active || is_selected { "600" } else { "400" })
+            (
+                "currentColor",
+                "0.92",
+                if is_active || is_selected {
+                    "600"
+                } else {
+                    "400"
+                },
+            )
         } else {
             ("currentColor", "0.32", "400")
         };
@@ -581,17 +602,18 @@ mod tests {
         assert!(dot_svg.contains("<circle"));
         // Future date 2026-12-29 must NOT have a clickable id
         let hotspots = svg_node["hotspots"].as_array().unwrap();
-        assert!(hotspots.iter().all(|h| h.get("id").and_then(Value::as_str) != Some("day:2026-12-29")));
+        assert!(
+            hotspots
+                .iter()
+                .all(|h| h.get("id").and_then(Value::as_str) != Some("day:2026-12-29"))
+        );
 
         let ctx_count = CalendarRenderContext {
             badge_style: BadgeStyle::Count,
             ..ctx_dot
         };
         let count_nodes = render_nodes(&ctx_count);
-        let count_svg = count_nodes
-            .iter()
-            .find(|n| n["type"] == "svg")
-            .unwrap()["source"]
+        let count_svg = count_nodes.iter().find(|n| n["type"] == "svg").unwrap()["source"]
             .as_str()
             .unwrap();
         assert!(count_svg.contains(r##"font-size="8.5""##));
