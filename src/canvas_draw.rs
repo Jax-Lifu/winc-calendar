@@ -13,6 +13,7 @@ use crate::calendar::grid_dates;
 use crate::config::{BadgeStyle, EffectiveConfig, WeekStart};
 
 pub const CANVAS_LOGICAL_HEIGHT: u32 = 244;
+pub const MAX_CANVAS_DIMENSION: u32 = 4096;
 const HEADER_H: f64 = 28.0;
 const ROWS: usize = 6;
 const COLS: usize = 7;
@@ -73,7 +74,7 @@ mod mac {
 
     use chrono::{Datelike, NaiveDate};
 
-    use super::{COLS, CanvasDrawParams, CanvasLayout, HEADER_H};
+    use super::{COLS, CanvasDrawParams, CanvasLayout, HEADER_H, MAX_CANVAS_DIMENSION};
     use crate::calendar::grid_dates;
     use crate::config::{BadgeStyle, WeekStart};
 
@@ -330,9 +331,12 @@ mod mac {
         scale: f64,
         params: &CanvasDrawParams<'_>,
     ) -> Vec<u8> {
-        let w = width_px.max(1) as usize;
-        let h = height_px.max(1) as usize;
-        let mut pixels = vec![0u8; w * h * 4];
+        let w = width_px.clamp(1, MAX_CANVAS_DIMENSION) as usize;
+        let h = height_px.clamp(1, MAX_CANVAS_DIMENSION) as usize;
+        let Some(byte_len) = w.checked_mul(h).and_then(|px| px.checked_mul(4)) else {
+            return Vec::new();
+        };
+        let mut pixels = vec![0u8; byte_len];
         let scale = if scale.is_finite() && scale > 0.0 {
             scale
         } else {
@@ -603,7 +607,13 @@ pub fn render_canvas_rgba(
     #[cfg(not(target_os = "macos"))]
     {
         let _ = (scale, params);
-        vec![0u8; (width_px.max(1) as usize) * (height_px.max(1) as usize) * 4]
+        let w = width_px.clamp(1, MAX_CANVAS_DIMENSION) as usize;
+        let h = height_px.clamp(1, MAX_CANVAS_DIMENSION) as usize;
+        let byte_len = w
+            .checked_mul(h)
+            .and_then(|px| px.checked_mul(4))
+            .unwrap_or(0);
+        vec![0u8; byte_len]
     }
 }
 
@@ -691,5 +701,30 @@ mod tests {
         assert_eq!(bytes.len(), 560 * 488 * 4);
         let non_zero_alpha = bytes.as_chunks::<4>().0.iter().filter(|p| p[3] > 0).count();
         assert!(non_zero_alpha > 1000);
+    }
+
+    #[test]
+    fn render_clamps_zero_and_oversized_dimensions() {
+        let cfg = EffectiveConfig::resolve(&PluginSettings::default(), None, true);
+        let today = NaiveDate::from_ymd_opt(2026, 12, 28).unwrap();
+        let day_files = HashMap::new();
+        let params = CanvasDrawParams {
+            year: 2026,
+            month: 12,
+            today,
+            active_date: None,
+            selected_date: None,
+            hovered_date: None,
+            pending_create: None,
+            badge_style: BadgeStyle::Dot,
+            config: &cfg,
+            day_files: &day_files,
+            zh: true,
+        };
+        assert_eq!(render_canvas_rgba(0, 0, 1.0, &params).len(), 4);
+        assert_eq!(
+            render_canvas_rgba(u32::MAX, 1, 1.0, &params).len(),
+            (MAX_CANVAS_DIMENSION as usize) * 4
+        );
     }
 }

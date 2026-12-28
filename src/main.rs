@@ -14,7 +14,9 @@ use serde_json::{Value, json};
 use crate::calendar::{
     CalendarRenderContext, PendingCreate, grid_dates, render_nodes, shift_month,
 };
-use crate::canvas_draw::{CanvasDrawParams, encode_base64, hit_test_date, render_canvas_rgba};
+use crate::canvas_draw::{
+    CanvasDrawParams, MAX_CANVAS_DIMENSION, encode_base64, hit_test_date, render_canvas_rgba,
+};
 use crate::config::{BadgeStyle, EffectiveConfig, PluginSettings, TemplateEntry, TemplateSource};
 use crate::template::{TemplateVars, default_template, render_template};
 
@@ -329,9 +331,6 @@ impl AppState {
                     .and_then(Value::as_str)
                     .filter(|_| params.get("remote").is_none_or(Value::is_null))
                     .map(PathBuf::from);
-                if !self.open_pages.is_empty() {
-                    self.refresh_grid_files();
-                }
                 self.sync_active_date();
                 self.render_current_grid(out, today)?;
             }
@@ -377,8 +376,10 @@ impl AppState {
         out: &mut HostOut<W>,
         today: NaiveDate,
     ) -> io::Result<()> {
-        let width_px = params.get("width").and_then(Value::as_u64).unwrap_or(280) as u32;
-        let height_px = params.get("height").and_then(Value::as_u64).unwrap_or(244) as u32;
+        let width_px = (params.get("width").and_then(Value::as_u64).unwrap_or(280) as u32)
+            .clamp(1, MAX_CANVAS_DIMENSION);
+        let height_px = (params.get("height").and_then(Value::as_u64).unwrap_or(244) as u32)
+            .clamp(1, MAX_CANVAS_DIMENSION);
         let scale = params
             .get("scale")
             .and_then(Value::as_f64)
@@ -388,6 +389,7 @@ impl AppState {
         let logical_h = height_px as f64 / scale;
 
         let mut page_needs_rerender = false;
+        let mut grid_dirty = false;
 
         if let Some(events) = params.get("events").and_then(Value::as_array) {
             for ev in events {
@@ -431,16 +433,22 @@ impl AppState {
                             if !self.date_selectable(date, today) {
                                 continue;
                             }
-                            self.year = date.year();
-                            self.month = date.month();
-                            self.refresh_grid_files();
+                            if (self.year, self.month) != (date.year(), date.month()) {
+                                self.year = date.year();
+                                self.month = date.month();
+                                self.refresh_grid_files();
+                            }
                             match button {
                                 "left" => {
-                                    self.handle_left_click_date(date, out, today)?;
+                                    if self.handle_left_click_date(date, out, today)? {
+                                        grid_dirty = true;
+                                    }
                                     page_needs_rerender = true;
                                 }
                                 "right" => {
-                                    self.handle_right_click_date(date, out, today)?;
+                                    if self.handle_right_click_date(date, out, today)? {
+                                        grid_dirty = true;
+                                    }
                                     page_needs_rerender = true;
                                 }
                                 _ => {}
@@ -452,8 +460,10 @@ impl AppState {
             }
         }
 
-        // Render pixels reflecting the latest state after processing events.
-        self.refresh_grid_files();
+        // Refresh disk state only when a click may have created or collided with a file.
+        if grid_dirty {
+            self.refresh_grid_files();
+        }
         let draw_params = CanvasDrawParams {
             year: self.year,
             month: self.month,
@@ -577,15 +587,19 @@ impl AppState {
                 self.render_current_grid(out, today)?;
             }
             "nav:today" => {
-                self.year = today.year();
-                self.month = today.month();
-                self.refresh_grid_files();
-                self.handle_left_click_date(today, out, today)?;
-                self.render_all(out, today)?;
+                if (self.year, self.month) != (today.year(), today.month()) {
+                    self.year = today.year();
+                    self.month = today.month();
+                    self.refresh_grid_files();
+                }
+                if self.handle_left_click_date(today, out, today)? {
+                    self.refresh_grid_files();
+                }
+                self.render_current_grid(out, today)?;
             }
             "confirm:cancel" => {
                 self.pending_create = None;
-                self.render_all(out, today)?;
+                self.render_current_grid(out, today)?;
             }
             "confirm:create" => {
                 if self.pending_create.is_some() {
@@ -593,17 +607,27 @@ impl AppState {
                     self.resolve_config();
                     self.clamp_view_month(today);
                     self.update_file_watch(out)?;
-                    if let Some(pending) = self.pending_create.take()
-                        && self.date_selectable(pending.date, today)
-                    {
-                        self.create_and_open(
-                            pending.date,
-                            &pending.target_path,
-                            pending.template,
-                            out,
-                        )?;
+                    match self.pending_create.take() {
+                        Some(pending) if self.date_selectable(pending.date, today) => {
+                            self.create_and_open(
+                                pending.date,
+                                &pending.target_path,
+                                pending.template,
+                                out,
+                            )?;
+                        }
+                        _ => {
+                            let message = if self.zh {
+                                "配置或模板已变更，已取消本次新建，请重新点击日期。"
+                            } else {
+                                "Configuration or template changed; creation cancelled. Please click the date again."
+                            };
+                            out.send_notification("winc/notify", json!({ "message": message }))?;
+                        }
                     }
-                    self.render_all(out, today)?;
+                    self.refresh_grid_files();
+                    self.sync_active_date();
+                    self.render_current_grid(out, today)?;
                 }
             }
             _ => {
@@ -613,11 +637,15 @@ impl AppState {
                     if !self.date_selectable(date, today) {
                         return Ok(());
                     }
-                    self.year = date.year();
-                    self.month = date.month();
-                    self.refresh_grid_files();
-                    self.handle_left_click_date(date, out, today)?;
-                    self.render_all(out, today)?;
+                    if (self.year, self.month) != (date.year(), date.month()) {
+                        self.year = date.year();
+                        self.month = date.month();
+                        self.refresh_grid_files();
+                    }
+                    if self.handle_left_click_date(date, out, today)? {
+                        self.refresh_grid_files();
+                    }
+                    self.render_current_grid(out, today)?;
                 } else if let Some(raw_idx) = id.strip_prefix("file:open:")
                     && let Ok(idx) = raw_idx.parse::<usize>()
                     && let Some(sel_date) = self.selected_date
@@ -630,7 +658,7 @@ impl AppState {
                     self.active_date = Some(sel_date);
                     self.active_editor_path = Some(path.clone());
                     open_file_in_winc(out, &path)?;
-                    self.render_all(out, today)?;
+                    self.render_current_grid(out, today)?;
                 }
             }
         }
@@ -640,17 +668,19 @@ impl AppState {
     /// Left-click on a selectable date:
     /// - If a file already exists for that date, open it (preferring the active template's target).
     /// - Otherwise, create from the active template and open (or prompt if confirmBeforeCreate is on).
+    ///
+    /// Returns `Ok(true)` if disk state may have changed and the grid should be rescanned.
     fn handle_left_click_date<W: Write>(
         &mut self,
         date: NaiveDate,
         out: &mut HostOut<W>,
         today: NaiveDate,
-    ) -> io::Result<()> {
+    ) -> io::Result<bool> {
         if !self.date_selectable(date, today) {
-            return Ok(());
+            return Ok(false);
         }
         let Some(ws) = self.workspace.clone() else {
-            return Ok(());
+            return Ok(false);
         };
         let active_tpl = self.config.template_at(self.selected_template_idx);
         let target = match self.config.target_path(&ws, active_tpl, date, self.zh) {
@@ -662,7 +692,7 @@ impl AppState {
                     format!("Invalid file path configuration: {err}")
                 };
                 out.send_notification("winc/notify", json!({ "message": message }))?;
-                return Ok(());
+                return Ok(false);
             }
         };
 
@@ -682,7 +712,7 @@ impl AppState {
             self.active_date = Some(date);
             self.active_editor_path = Some(path.clone());
             open_file_in_winc(out, &path)?;
-            return Ok(());
+            return Ok(false);
         }
 
         // 2. Missing -> create (or ask confirmation if enabled).
@@ -697,17 +727,18 @@ impl AppState {
     /// Right-click on a selectable date:
     /// Always create a new file for that date using the currently selected template
     /// (allocating a non-colliding `-2`, `-3`, ... sibling if the default name already exists).
+    /// Returns `Ok(true)` if disk state may have changed and the grid should be rescanned.
     fn handle_right_click_date<W: Write>(
         &mut self,
         date: NaiveDate,
         out: &mut HostOut<W>,
         today: NaiveDate,
-    ) -> io::Result<()> {
+    ) -> io::Result<bool> {
         if !self.date_selectable(date, today) {
-            return Ok(());
+            return Ok(false);
         }
         let Some(ws) = self.workspace.clone() else {
-            return Ok(());
+            return Ok(false);
         };
         let active_tpl = self.config.template_at(self.selected_template_idx);
         let target = match self
@@ -722,7 +753,7 @@ impl AppState {
                     format!("Could not allocate new file path: {err}")
                 };
                 out.send_notification("winc/notify", json!({ "message": message }))?;
-                return Ok(());
+                return Ok(false);
             }
         };
 
@@ -742,14 +773,14 @@ impl AppState {
         target: PathBuf,
         template: (String, Option<String>),
         out: &mut HostOut<W>,
-    ) -> io::Result<()> {
+    ) -> io::Result<bool> {
         if self.config.confirm_before_create {
             self.pending_create = Some(PendingCreate {
                 date,
                 target_path: target,
                 template,
             });
-            return Ok(());
+            return Ok(false);
         }
         self.create_and_open(date, &target, template, out)
     }
@@ -760,7 +791,7 @@ impl AppState {
         target: &Path,
         (template_text, warning): (String, Option<String>),
         out: &mut HostOut<W>,
-    ) -> io::Result<()> {
+    ) -> io::Result<bool> {
         if let Some(warn_msg) = warning {
             out.send_notification("winc/notify", json!({ "message": warn_msg }))?;
         }
@@ -800,17 +831,19 @@ impl AppState {
                 self.active_date = Some(date);
                 self.active_editor_path = Some(target.to_path_buf());
                 open_file_in_winc(out, target)?;
+                Ok(true)
             }
             Err(err) => {
+                let already_exists = err.kind() == io::ErrorKind::AlreadyExists;
                 let message = if self.zh {
                     format!("创建文件失败：{} ({})", target.display(), err)
                 } else {
                     format!("Failed to create file: {} ({})", target.display(), err)
                 };
                 out.send_notification("winc/notify", json!({ "message": message }))?;
+                Ok(already_exists)
             }
         }
-        Ok(())
     }
 }
 
@@ -878,33 +911,65 @@ fn match_active_date(
     config: &EffectiveConfig,
     zh: bool,
 ) -> Option<NaiveDate> {
+    let canonical_active = fs::canonicalize(active_path).ok();
     for (&date, files) in day_files {
-        if files.iter().any(|p| paths_match(p, active_path)) {
+        if files
+            .iter()
+            .any(|p| paths_match_cached(p, active_path, canonical_active.as_deref()))
+        {
             return Some(date);
         }
     }
 
-    let anchor = NaiveDate::from_ymd_opt(view_year, view_month, 15)?;
     let primary = config.primary_template();
+    let primary_folder = primary.folder.as_deref().unwrap_or(&config.daily_folder);
+    let primary_root = if primary_folder.is_empty() {
+        workspace.to_path_buf()
+    } else {
+        workspace.join(primary_folder)
+    };
+    let canonical_root = fs::canonicalize(&primary_root).ok();
+    let in_primary_root = active_path.starts_with(&primary_root)
+        || match (canonical_active.as_deref(), canonical_root.as_deref()) {
+            (Some(ca), Some(cr)) => ca.starts_with(cr),
+            _ => false,
+        };
+    if !in_primary_root {
+        return None;
+    }
+
+    let active_rel_from_root = active_path.strip_prefix(&primary_root).ok().or_else(|| {
+        match (canonical_active.as_deref(), canonical_root.as_deref()) {
+            (Some(ca), Some(cr)) => ca.strip_prefix(cr).ok(),
+            _ => None,
+        }
+    });
+
+    let anchor = NaiveDate::from_ymd_opt(view_year, view_month, 15)?;
     for delta in -400..=400 {
         let date = anchor + Duration::days(delta);
-        if let Ok(candidate) = config.target_path(workspace, primary, date, zh)
-            && paths_match(&candidate, active_path)
-        {
-            return Some(date);
+        if let Ok(candidate) = config.target_path(workspace, primary, date, zh) {
+            if candidate == active_path {
+                return Some(date);
+            }
+            if let Some(active_rel) = active_rel_from_root
+                && candidate.strip_prefix(&primary_root).ok() == Some(active_rel)
+            {
+                return Some(date);
+            }
         }
     }
     None
 }
 
-fn paths_match(a: &Path, b: &Path) -> bool {
-    if a == b {
+fn paths_match_cached(candidate: &Path, active: &Path, canonical_active: Option<&Path>) -> bool {
+    if candidate == active {
         return true;
     }
-    match (fs::canonicalize(a), fs::canonicalize(b)) {
-        (Ok(ca), Ok(cb)) => ca == cb,
-        _ => false,
-    }
+    let Some(ca) = canonical_active else {
+        return false;
+    };
+    fs::canonicalize(candidate).is_ok_and(|cc| cc == ca)
 }
 
 fn read_message<R: BufRead>(reader: &mut R) -> io::Result<Option<Value>> {
@@ -1457,5 +1522,171 @@ mod tests {
         }
         fs::remove_dir_all(vault).unwrap();
         assert_eq!(counts, [1, 1, 1, 1]);
+    }
+
+    #[test]
+    fn canvas_hover_skips_rescan_and_click_only_rescans_when_mutating() {
+        let vault = make_temp_vault("hover-scan");
+        let existing = vault.join("01-daily/2026/12/01.md");
+        fs::create_dir_all(existing.parent().unwrap()).unwrap();
+        fs::write(&existing, "existing").unwrap();
+        let (mut state, today, mut out) = local_state(&vault);
+        state.settings.confirm_before_create = false;
+        state.reload_config(&mut out, today, false).unwrap();
+
+        // Hover move & cancel must not rescan disk.
+        state.grid_scans = 0;
+        state
+            .handle_message(
+                &json!({
+                    "id": 21,
+                    "method": "winc/canvasFrame",
+                    "params": {
+                        "width": 560,
+                        "height": 488,
+                        "scale": 2.0,
+                        "events": [
+                            { "type": "move", "x": 62.0, "y": 45.0 },
+                            { "type": "cancel" }
+                        ]
+                    }
+                }),
+                &mut out,
+                today,
+            )
+            .unwrap();
+        assert_eq!(state.grid_scans, 0);
+
+        // Left-click existing file in current month must not rescan disk.
+        state.grid_scans = 0;
+        state
+            .handle_message(
+                &json!({
+                    "id": 22,
+                    "method": "winc/canvasFrame",
+                    "params": {
+                        "width": 560,
+                        "height": 488,
+                        "scale": 2.0,
+                        "events": [
+                            { "type": "down", "button": "left", "x": 62.0, "y": 45.0 }
+                        ]
+                    }
+                }),
+                &mut out,
+                today,
+            )
+            .unwrap();
+        assert_eq!(state.grid_scans, 0);
+        assert_eq!(state.active_editor_path.as_ref(), Some(&existing));
+
+        // Right-click creates a new sibling file -> exactly 1 rescan.
+        state.grid_scans = 0;
+        state
+            .handle_message(
+                &json!({
+                    "id": 23,
+                    "method": "winc/canvasFrame",
+                    "params": {
+                        "width": 560,
+                        "height": 488,
+                        "scale": 2.0,
+                        "events": [
+                            { "type": "down", "button": "right", "x": 62.0, "y": 45.0 }
+                        ]
+                    }
+                }),
+                &mut out,
+                today,
+            )
+            .unwrap();
+        assert_eq!(state.grid_scans, 1);
+        assert!(vault.join("01-daily/2026/12/01-2.md").is_file());
+        fs::remove_dir_all(vault).unwrap();
+    }
+
+    #[test]
+    fn active_editor_changed_avoids_rescan_and_matches_daily_files_only() {
+        let vault = make_temp_vault("active-editor");
+        let outside = vault.join("notes/random.md");
+        let past_daily = vault.join("01-daily/2026/08/15.md");
+        fs::create_dir_all(outside.parent().unwrap()).unwrap();
+        fs::create_dir_all(past_daily.parent().unwrap()).unwrap();
+        fs::write(&outside, "outside").unwrap();
+        fs::write(&past_daily, "past").unwrap();
+
+        let (mut state, today, mut out) = local_state(&vault);
+        state.grid_scans = 0;
+        state
+            .handle_message(
+                &json!({
+                    "method": "winc/activeEditorChanged",
+                    "params": { "path": outside.to_string_lossy(), "remote": null }
+                }),
+                &mut out,
+                today,
+            )
+            .unwrap();
+        assert_eq!(state.grid_scans, 0);
+        assert_eq!(state.active_date, None);
+
+        state
+            .handle_message(
+                &json!({
+                    "method": "winc/activeEditorChanged",
+                    "params": { "path": past_daily.to_string_lossy(), "remote": null }
+                }),
+                &mut out,
+                today,
+            )
+            .unwrap();
+        assert_eq!(state.grid_scans, 0);
+        assert_eq!(state.active_date, NaiveDate::from_ymd_opt(2026, 8, 15));
+        fs::remove_dir_all(vault).unwrap();
+    }
+
+    #[test]
+    fn stale_confirmation_notifies_user_when_cancelled() {
+        let vault = make_temp_vault("stale-notify");
+        let (mut state, today, mut out) = local_state(&vault);
+        state
+            .handle_left_click_date(today, &mut out, today)
+            .unwrap();
+        fs::write(vault.join("90-templates/每日草稿模板.md"), "changed").unwrap();
+        state
+            .handle_click("confirm:create", &mut out, today)
+            .unwrap();
+        let messages = parse_framed_messages(out.writer.get_ref());
+        assert!(messages.iter().any(|m| m["method"] == "winc/notify"));
+        assert!(!vault.join("01-daily").exists());
+        assert!(state.pending_create.is_none());
+        fs::remove_dir_all(vault).unwrap();
+    }
+
+    #[test]
+    fn nav_today_and_day_click_do_not_double_scan_without_creation() {
+        let vault = make_temp_vault("nav-today-scan");
+        let (mut state, today, mut out) = local_state(&vault);
+        // Same month, confirm_before_create=true -> opens confirm card with 0 extra scans.
+        state.grid_scans = 0;
+        state.handle_click("nav:today", &mut out, today).unwrap();
+        assert_eq!(state.grid_scans, 0);
+        assert!(state.pending_create.is_some());
+
+        // Cancelling confirmation also needs 0 disk scans.
+        state.grid_scans = 0;
+        state
+            .handle_click("confirm:cancel", &mut out, today)
+            .unwrap();
+        assert_eq!(state.grid_scans, 0);
+
+        // Creating directly (confirm_before_create=false) scans once to pick up the new file.
+        state.settings.confirm_before_create = false;
+        state.reload_config(&mut out, today, false).unwrap();
+        state.grid_scans = 0;
+        state.handle_click("nav:today", &mut out, today).unwrap();
+        assert_eq!(state.grid_scans, 1);
+        assert!(vault.join("01-daily/2026/12/28.md").is_file());
+        fs::remove_dir_all(vault).unwrap();
     }
 }

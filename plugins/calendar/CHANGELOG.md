@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.0
+
+- Guard concurrent file creation (`create_new(true)`) so creation conflicts report an error without overwriting or opening another writer's file.
+- Preserve selected template across reloads even when multiple templates share the same display name.
+- Invalidate stale create confirmations when workspace config or template content changes on disk (and notify the user if cancelled on click).
+- Prioritize remote workspace metadata when a workspace carries both `remote` and `path`.
+- Avoid redundant directory rescans during reload/render, canvas hover, editor tab switches, and non-mutating clicks; clamp canvas dimensions safely.
+- Prepare cross-platform prebuilt binaries (`macos`, `linux`, `windows`) and Winc Registry marketplace metadata (`jax-lifu.calendar`).
+
 ## 0.3.0
 
 - Disable future dates by default (`allowFutureDates: false`), dimming future cells and locking next-month navigation past the current month.

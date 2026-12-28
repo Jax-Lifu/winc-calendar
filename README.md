@@ -1,19 +1,18 @@
 # winc-calendar
 
-A native Rust code plugin for [Winc](https://winc.si) providing an Obsidian-style monthly calendar in the right panel (`where: "panel"`).
+Right-panel monthly calendar plugin (`jax-lifu.calendar`) for [Winc](https://github.com/DEEIX-AI/Winc), written in Rust.
 
-## Build
+See [`plugins/calendar/README.md`](plugins/calendar/README.md) ([简体中文](plugins/calendar/README.zh-CN.md)) for user documentation and data/privacy details.
 
-```bash
-cargo build --release
-mkdir -p plugins/calendar/bin
-rm -f plugins/calendar/bin/winc-calendar
-cp target/release/winc-calendar plugins/calendar/bin/winc-calendar
-```
-
-## Validate & Pack
+## Development
 
 ```bash
-/Applications/winc.app/Contents/MacOS/winc plugin check plugins/calendar
-/Applications/winc.app/Contents/MacOS/winc plugin pack plugins/calendar -o dist/local.calendar-0.1.0.zip
+cargo fmt --all --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+cargo build --release --locked
 ```
+
+## License
+
+MIT — see [`plugins/calendar/LICENSE`](plugins/calendar/LICENSE).

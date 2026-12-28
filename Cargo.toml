@@ -1,6 +1,6 @@
 [package]
 name = "winc-calendar"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 description = "Calendar panel plugin for Winc editor with daily notes and templates"
 license = "MIT"
