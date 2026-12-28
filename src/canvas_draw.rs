@@ -53,6 +53,7 @@ impl CanvasLayout {
     }
 }
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub struct CanvasDrawParams<'a> {
     pub year: i32,
     pub month: u32,
