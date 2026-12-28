@@ -1,0 +1,156 @@
+{
+  "$schema": "https://winc.si/schema/plugin.schema.json",
+  "manifestVersion": 1,
+  "type": "code",
+  "id": "local.calendar",
+  "name": "%plugin.name%",
+  "description": "%plugin.description%",
+  "version": "0.3.0",
+  "winc": ">=0.4.0",
+  "license": "MIT",
+  "categories": ["tools"],
+  "platforms": ["macos"],
+  "permissions": [
+    { "kind": "file", "scope": "all" },
+    { "kind": "process", "command": "${plugin:dir}/bin/winc-calendar" }
+  ],
+  "main": {
+    "command": "${plugin:dir}/bin/winc-calendar",
+    "files": ["bin/winc-calendar"]
+  },
+  "contributes": {
+    "settings": [
+      {
+        "key": "badgeStyle",
+        "title": "%setting.badgeStyle.title%",
+        "description": "%setting.badgeStyle.description%",
+        "type": "choice",
+        "options": ["dot", "count"],
+        "optionLabels": [
+          "%setting.badgeStyle.dot%",
+          "%setting.badgeStyle.count%"
+        ],
+        "default": "dot"
+      },
+      {
+        "key": "dailyFolder",
+        "title": "%setting.dailyFolder.title%",
+        "description": "%setting.dailyFolder.description%",
+        "type": "string",
+        "default": "calendar",
+        "placeholder": "calendar"
+      },
+      {
+        "key": "dateFormat",
+        "title": "%setting.dateFormat.title%",
+        "description": "%setting.dateFormat.description%",
+        "type": "choice",
+        "options": [
+          "YYYY-MM-DD",
+          "YYYY/MM/DD",
+          "YYYY/MM/YYYY-MM-DD",
+          "YYYY/YYYY-MM-DD",
+          "YYYYMMDD",
+          "custom"
+        ],
+        "optionLabels": [
+          "YYYY-MM-DD",
+          "YYYY/MM/DD",
+          "YYYY/MM/YYYY-MM-DD",
+          "YYYY/YYYY-MM-DD",
+          "YYYYMMDD",
+          "%setting.dateFormat.custom%"
+        ],
+        "default": "YYYY-MM-DD"
+      },
+      {
+        "key": "customDateFormat",
+        "title": "%setting.customDateFormat.title%",
+        "description": "%setting.customDateFormat.description%",
+        "type": "string",
+        "default": "",
+        "placeholder": "YYYY/MM/DD",
+        "when": {
+          "settings": {
+            "dateFormat": "custom"
+          }
+        }
+      },
+      {
+        "key": "templateFile",
+        "title": "%setting.templateFile.title%",
+        "description": "%setting.templateFile.description%",
+        "type": "string",
+        "default": "",
+        "placeholder": "templates/daily.md"
+      },
+      {
+        "key": "templatesFolder",
+        "title": "%setting.templatesFolder.title%",
+        "description": "%setting.templatesFolder.description%",
+        "type": "string",
+        "default": "",
+        "placeholder": "templates"
+      },
+      {
+        "key": "defaultTemplateContent",
+        "title": "%setting.defaultTemplateContent.title%",
+        "description": "%setting.defaultTemplateContent.description%",
+        "type": "string",
+        "multiline": true,
+        "default": "",
+        "placeholder": "# {{date:YYYY-MM-DD}}"
+      },
+      {
+        "key": "customTemplates",
+        "title": "%setting.customTemplates.title%",
+        "description": "%setting.customTemplates.description%",
+        "type": "string",
+        "multiline": true,
+        "default": "",
+        "placeholder": "%setting.customTemplates.placeholder%"
+      },
+      {
+        "key": "weekStartsOn",
+        "title": "%setting.weekStartsOn.title%",
+        "description": "%setting.weekStartsOn.description%",
+        "type": "choice",
+        "options": ["monday", "sunday"],
+        "optionLabels": [
+          "%setting.weekStartsOn.monday%",
+          "%setting.weekStartsOn.sunday%"
+        ],
+        "default": "monday"
+      },
+      {
+        "key": "allowFutureDates",
+        "title": "%setting.allowFutureDates.title%",
+        "description": "%setting.allowFutureDates.description%",
+        "type": "boolean",
+        "default": false
+      },
+      {
+        "key": "confirmBeforeCreate",
+        "title": "%setting.confirmBeforeCreate.title%",
+        "description": "%setting.confirmBeforeCreate.description%",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "useObsidianConfig",
+        "title": "%setting.useObsidianConfig.title%",
+        "description": "%setting.useObsidianConfig.description%",
+        "type": "boolean",
+        "default": true
+      }
+    ],
+    "pages": [
+      {
+        "id": "calendar",
+        "title": "%page.calendar.title%",
+        "where": "panel",
+        "icon": "icons/calendar.svg"
+      }
+    ]
+  }
+}
