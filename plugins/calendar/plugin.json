@@ -2,21 +2,58 @@
   "$schema": "https://winc.si/schema/plugin.schema.json",
   "manifestVersion": 1,
   "type": "code",
-  "id": "local.calendar",
+  "id": "jax-lifu.calendar",
   "name": "%plugin.name%",
   "description": "%plugin.description%",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "winc": ">=0.4.0",
   "license": "MIT",
   "categories": ["tools"],
-  "platforms": ["macos"],
+  "platforms": ["macos", "linux", "windows"],
   "permissions": [
-    { "kind": "file", "scope": "all" },
-    { "kind": "process", "command": "${plugin:dir}/bin/winc-calendar" }
+    { "kind": "process", "command": "${plugin:dir}/.winc-bin/winc-calendar" },
+    { "kind": "process", "command": "${plugin:dir}/.winc-bin/winc-calendar.exe" },
+    { "kind": "file", "scope": "all" }
   ],
   "main": {
-    "command": "${plugin:dir}/bin/winc-calendar",
-    "files": ["bin/winc-calendar"]
+    "command": {
+      "macos": "${plugin:dir}/.winc-bin/winc-calendar",
+      "linux": "${plugin:dir}/.winc-bin/winc-calendar",
+      "windows": "${plugin:dir}/.winc-bin/winc-calendar.exe"
+    },
+    "platforms": ["macos", "linux", "windows"],
+    "binaries": {
+      "macos-arm64": {
+        "url": "https://github.com/Jax-Lifu/winc-calendar/releases/download/v0.4.0/calendar-macos-arm64.zip",
+        "sha256": "ebcdd7401196ed0ba5998bff93768cc9c0744065a65bd981715239842cb702a2",
+        "size": 280451
+      },
+      "macos-x64": {
+        "url": "https://github.com/Jax-Lifu/winc-calendar/releases/download/v0.4.0/calendar-macos-x64.zip",
+        "sha256": "2c544d5a4cdf45ac60b596b7dfa9a4c1df8b40adb9a1a105f2c822f8933e7aec",
+        "size": 298843
+      },
+      "linux-arm64": {
+        "url": "https://github.com/Jax-Lifu/winc-calendar/releases/download/v0.4.0/calendar-linux-arm64.zip",
+        "sha256": "ae5cee2fb926c6691e3698f18adbee0d5c30ccf481527788eda678d890f4b1dd",
+        "size": 295966
+      },
+      "linux-x64": {
+        "url": "https://github.com/Jax-Lifu/winc-calendar/releases/download/v0.4.0/calendar-linux-x64.zip",
+        "sha256": "0cd275060f24a13576b69b6d99a05684fda79e69bb065270229f9c8b0e1687c4",
+        "size": 305961
+      },
+      "windows-arm64": {
+        "url": "https://github.com/Jax-Lifu/winc-calendar/releases/download/v0.4.0/calendar-windows-arm64.zip",
+        "sha256": "f600ebcf752af78dcf3a72e9b9d83b8633dfe23e43e6c7d78766c7f649f6fef9",
+        "size": 201823
+      },
+      "windows-x64": {
+        "url": "https://github.com/Jax-Lifu/winc-calendar/releases/download/v0.4.0/calendar-windows-x64.zip",
+        "sha256": "b2435c945bd06cc7f1286d3f1aef61038ae599e908755a57d6c8cf91401e26b4",
+        "size": 213177
+      }
+    }
   },
   "contributes": {
     "settings": [
